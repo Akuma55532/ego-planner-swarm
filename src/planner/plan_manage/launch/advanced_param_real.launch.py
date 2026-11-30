@@ -6,8 +6,8 @@ from launch_ros.actions import Node
 
 def generate_launch_description():
     # LaunchConfigurations
-    map_size_x = LaunchConfiguration('map_size_x_', default=42.0)
-    map_size_y = LaunchConfiguration('map_size_y_', default=30.0)
+    map_size_x = LaunchConfiguration('map_size_x_', default=50.0)
+    map_size_y = LaunchConfiguration('map_size_y_', default=50.0)
     map_size_z = LaunchConfiguration('map_size_z_', default=5.0)
     
     odometry_topic = LaunchConfiguration('odometry_topic', default='/odom_global_001')
@@ -147,7 +147,7 @@ def generate_launch_description():
             {'grid_map/local_update_range_x': 5.5},
             {'grid_map/local_update_range_y': 5.5},
             {'grid_map/local_update_range_z': 4.5},
-            {'grid_map/obstacles_inflation': 0.099},
+            {'grid_map/obstacles_inflation': 0.299},
             {'grid_map/local_map_margin': 10},
             {'grid_map/ground_height': -0.01},
             # camera parameter
@@ -169,13 +169,13 @@ def generate_launch_description():
             {'grid_map/p_min': 0.12},
             {'grid_map/p_max': 0.90},
             {'grid_map/p_occ': 0.80},
-            {'grid_map/min_ray_length': 0.1},
-            {'grid_map/max_ray_length': 4.5},
+            {'grid_map/min_ray_length': 0.3},
+            {'grid_map/max_ray_length': 5.0},
             
-            {'grid_map/virtual_ceil_height': 2.9},
-            {'grid_map/visualization_truncate_height': 1.8},
+            {'grid_map/virtual_ceil_height': 1.5},
+            {'grid_map/visualization_truncate_height': 2.5},
             {'grid_map/show_occ_time': False},
-            {'grid_map/pose_type': 1},
+            {'grid_map/pose_type': 2},
             {'grid_map/frame_id': "world"},
             # planner manager
             {'manager/max_vel': max_vel},

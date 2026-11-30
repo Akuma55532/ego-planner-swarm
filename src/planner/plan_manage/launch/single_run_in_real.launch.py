@@ -18,7 +18,7 @@ def generate_launch_description():
         'cloud_topic': '/lio/cloud_world',
         'pos_cmd_topic': '/planning/pos_cmd',
         'map_size_x': '50.0',
-        'map_size_y': '25.0',
+        'map_size_y': '50.0',
         'map_size_z': '2.0',
         'obj_num': '10',
         'use_rviz': 'false',
@@ -39,7 +39,7 @@ def generate_launch_description():
             # 手动目标模式：等待 /move_base_simple/goal，不执行预设航点。
             'flight_type': '1',
             # 速度、加速度和规划视距沿用旧机配置，单位依次为 m/s、m/s²、m。
-            'max_vel': '0.3',
+            'max_vel': '0.5',
             'max_acc': '1.0',
             'planning_horizon': '6.0',
         }.items(),
