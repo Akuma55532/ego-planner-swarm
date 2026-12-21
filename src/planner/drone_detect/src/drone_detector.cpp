@@ -1,3 +1,4 @@
+#include <algorithm>
 #include "drone_detect/drone_detector.h"
 
 // STD
@@ -16,7 +17,7 @@ namespace detect
         "odometry", 100, std::bind(&DroneDetector::rcvMyOdomCallback, this, std::placeholders::_1));
 
     depth_img_sub_ = this->create_subscription<sensor_msgs::msg::Image>(
-        "depth", 50, std::bind(&DroneDetector::rcvDepthImgCallback, this, std::placeholders::_1));
+        "depth", rclcpp::SensorDataQoS(), std::bind(&DroneDetector::rcvDepthImgCallback, this, std::placeholders::_1));
 
     droneX_odom_sub_ = this->create_subscription<nav_msgs::msg::Odometry>(
         "/others_odom", 100, std::bind(&DroneDetector::rcvDroneXOdomCallback, this, std::placeholders::_1));
@@ -31,6 +32,18 @@ namespace detect
         -1.0, 0.0, 0.0, 0.0,
         0.0, -1.0, 0.0, 0.0,
         0.0, 0.0, 0.0, 1.0;
+
+    const double roll = declare_parameter("camera_roll", 0.0);
+    const double pitch = declare_parameter("camera_pitch", 0.0);
+    const double yaw = declare_parameter("camera_yaw", 0.0);
+    const Eigen::Matrix3d mount = (Eigen::AngleAxisd(yaw, Eigen::Vector3d::UnitZ()) *
+                                   Eigen::AngleAxisd(pitch, Eigen::Vector3d::UnitY()) *
+                                   Eigen::AngleAxisd(roll, Eigen::Vector3d::UnitX())).toRotationMatrix();
+    cam2body_.block<3, 3>(0, 0) = (mount * cam2body_.block<3, 3>(0, 0)).eval();
+    cam2body_(0, 3) = declare_parameter("camera_x", 0.0);
+    cam2body_(1, 3) = declare_parameter("camera_y", 0.0);
+    cam2body_(2, 3) = declare_parameter("camera_z", 0.0);
+    has_odom_ = false;
 
     // 初始化其他无人机的位姿误差发布器
     for (int i = 0; i < max_drone_num_; i++)
@@ -132,7 +145,7 @@ namespace detect
 
   inline bool DroneDetector::isInSensorRange(const Eigen::Vector2i &pixel)
   {
-    if (pixel(0) >= 0 && pixel(1) >= 0 && pixel(0) <= img_width_ && pixel(1) <= img_height_)
+    if (pixel(0) >= 0 && pixel(1) >= 0 && pixel(0) < img_width_ && pixel(1) < img_height_)
       return true;
     else
       return false;
@@ -140,6 +153,7 @@ namespace detect
 
   void DroneDetector::rcvMyOdomCallback(const nav_msgs::msg::Odometry &odom)
   {
+    has_odom_ = true;
     my_odom_ = odom;
     Eigen::Matrix4d body2world = Eigen::Matrix4d::Identity();
 
@@ -178,7 +192,13 @@ namespace detect
 
   void DroneDetector::rcvDepthImgCallback(const sensor_msgs::msg::Image::ConstPtr &depth_img)
   {
-    /* 获取深度图像 */
+    if (depth_img->encoding != "16UC1" || int(depth_img->width) != img_width_ ||
+        int(depth_img->height) != img_height_)
+    {
+      RCLCPP_WARN_THROTTLE(get_logger(), *get_clock(), 3000, "Check depth encoding and detector camera size");
+      return;
+    }
+    my_last_camera_stamp_ = depth_img->header.stamp;
     cv_bridge::CvImagePtr cv_ptr;
     cv_ptr = cv_bridge::toCvCopy(depth_img, depth_img->encoding);
     cv_ptr->image.copyTo(depth_img_);
@@ -256,7 +276,7 @@ namespace detect
 
   void DroneDetector::rcvDroneOdomCallbackBase(const nav_msgs::msg::Odometry &odom, int drone_id)
   {
-    if (drone_id == my_id_)
+    if (!has_odom_ || drone_id < 0 || drone_id >= max_drone_num_ || drone_id == my_id_)
     {
       return;
     }
@@ -277,7 +297,11 @@ namespace detect
     drone2world(2, 3) = drone_pose_world_[drone_id](2);
 
     drone_pose_cam_[drone_id] = cam2world_.inverse() * drone_pose_world_[drone_id];
-    // if the drone is in sensor range
+    if (!drone_pose_cam_[drone_id].allFinite() || drone_pose_cam_[drone_id](2) <= 0.0)
+    {
+      in_depth_[drone_id] = false;
+      return;
+    }
     drone_ref_pixel_[drone_id] = pos2Depth(drone_pose_cam_[drone_id]);
     if (drone_pose_cam_[drone_id](2) > 0 && isInSensorRange(drone_ref_pixel_[drone_id]))
     {
@@ -307,6 +331,8 @@ namespace detect
 
   void DroneDetector::rcvDroneXOdomCallback(const nav_msgs::msg::Odometry &odom)
   {
+    if (odom.child_frame_id.size() <= 6)
+      return;
     std::string numstr = odom.child_frame_id.substr(6);
     try
     {
@@ -331,7 +357,8 @@ namespace detect
 
     Eigen::Vector2i tmp_pixel;
     Eigen::Vector4d tmp_pose_cam;
-    int search_radius = 2 * max_pose_error_ * fx_ / drone_pose_cam_[drone_id](2);
+    int search_radius = std::min<double>(std::max(img_width_, img_height_),
+                                         2 * max_pose_error_ * fx_ / drone_pose_cam_[drone_id](2));
     float depth;
     searchbox_lu_[drone_id].x = drone_ref_pixel_[drone_id](0) - search_radius;
     searchbox_lu_[drone_id].y = drone_ref_pixel_[drone_id](1) - search_radius;
@@ -349,7 +376,8 @@ namespace detect
         uint16_t *row_ptr;
         row_ptr = depth_img_.ptr<uint16_t>(tmp_pixel(1));
         depth = (*(row_ptr + tmp_pixel(0))) / 1000.0;
-        // ROS_WARN("depth = %lf", depth);
+        if (depth <= 0.0f)
+          continue;
         // get tmp_pose in cam frame
         tmp_pose_cam = depth2Pos(tmp_pixel(0), tmp_pixel(1), depth);
         double dist2 = getDist2(tmp_pose_cam, drone_pose_cam_[drone_id]);
@@ -367,77 +395,21 @@ namespace detect
     pixel_threshold_ = (drone_width_ * fx_ / drone_pose_cam_[drone_id](2)) * (drone_height_ * fy_ / drone_pose_cam_[drone_id](2)) * pixel_ratio_;
     if (valid_pixel_cnt_[drone_id] > pixel_threshold_)
     {
-      int step = 1, size = (boundingbox_rd_[drone_id].y - boundingbox_lu_[drone_id].y) < (boundingbox_rd_[drone_id].x - boundingbox_lu_[drone_id].x) ? (boundingbox_rd_[drone_id].y - boundingbox_lu_[drone_id].y) : (boundingbox_rd_[drone_id].x - boundingbox_lu_[drone_id].x);
-      int init_x = (boundingbox_lu_[drone_id].x + boundingbox_rd_[drone_id].x) / 2, init_y = (boundingbox_lu_[drone_id].y + boundingbox_rd_[drone_id].y) / 2;
-      int x_flag = 1, y_flag = 1;
-      int x_idx = 0, y_idx = 0;
-      uint16_t *row_ptr;
-      row_ptr = depth_img_.ptr<uint16_t>(tmp_pixel(1));
-      depth = (*(row_ptr + tmp_pixel(0))) / 1000.0;
-      tmp_pose_cam = depth2Pos(init_x, init_y, depth);
-      if (getDist2(tmp_pose_cam, drone_pose_cam_[drone_id]) < max_pose_error2_)
-      {
-        true_pixel(0) = init_x;
-        true_pixel(1) = init_y;
-        true_pose_cam = tmp_pose_cam;
-        return true;
-      }
-      while (step < size)
-      {
-        while (x_idx < step)
-        {
-          init_x = init_x + x_flag;
-          uint16_t *row_ptr;
-          row_ptr = depth_img_.ptr<uint16_t>(tmp_pixel(1));
-          depth = (*(row_ptr + tmp_pixel(0))) / 1000.0;
-          tmp_pose_cam = depth2Pos(init_x, init_y, depth);
-          if (getDist2(tmp_pose_cam, drone_pose_cam_[drone_id]) < max_pose_error2_)
-          {
-            true_pixel(0) = init_x;
-            true_pixel(1) = init_y;
-            true_pose_cam = tmp_pose_cam;
-            return true;
-          }
-          x_idx++;
-        }
-        x_idx = 0;
-        x_flag = -x_flag;
-        while (y_idx < step)
-        {
-          init_y = init_y + y_flag;
-          uint16_t *row_ptr;
-          row_ptr = depth_img_.ptr<uint16_t>(tmp_pixel(1));
-          depth = (*(row_ptr + tmp_pixel(0))) / 1000.0;
-          tmp_pose_cam = depth2Pos(init_x, init_y, depth);
-          if (getDist2(tmp_pose_cam, drone_pose_cam_[drone_id]) < max_pose_error2_)
-          {
-            true_pixel(0) = init_x;
-            true_pixel(1) = init_y;
-            true_pose_cam = tmp_pose_cam;
-            return true;
-          }
-          y_idx++;
-        }
-        y_idx = 0;
-        y_flag = -y_flag;
-        step++;
-      }
-      while (x_idx < step - 1)
-      {
-        init_x = init_x + x_flag;
-        uint16_t *row_ptr;
-        row_ptr = depth_img_.ptr<uint16_t>(tmp_pixel(1));
-        depth = (*(row_ptr + tmp_pixel(0))) / 1000.0;
-        tmp_pose_cam = depth2Pos(init_x, init_y, depth);
-        if (getDist2(tmp_pose_cam, drone_pose_cam_[drone_id]) < max_pose_error2_)
-        {
-          true_pixel(0) = init_x;
-          true_pixel(1) = init_y;
-          true_pose_cam = tmp_pose_cam;
-          return true;
-        }
-        x_idx++;
-      }
+      // Use the closest validated hit to the bounding box center. The scan
+      // cursor may already be outside the image after the loops above.
+      const Eigen::Vector2i center(
+          (boundingbox_lu_[drone_id].x + boundingbox_rd_[drone_id].x) / 2,
+          (boundingbox_lu_[drone_id].y + boundingbox_rd_[drone_id].y) / 2);
+      const auto &hits = hit_pixels_[drone_id];
+      if (hits.empty())
+        return false;
+      true_pixel = *std::min_element(hits.begin(), hits.end(),
+          [&center](const Eigen::Vector2i &a, const Eigen::Vector2i &b) {
+            return (a - center).squaredNorm() < (b - center).squaredNorm();
+          });
+      depth = depth_img_.ptr<uint16_t>(true_pixel(1))[true_pixel(0)] / 1000.0;
+      true_pose_cam = depth2Pos(true_pixel, depth);
+      return true;
     }
     return false;
   }

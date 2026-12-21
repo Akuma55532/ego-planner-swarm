@@ -1,0 +1,22 @@
+# Launch defaults, SI units. Override with name:=value.
+drone_id: 0
+odom_topic: /odom_global_001
+pos_cmd_topic: /planning/pos_cmd
+use_rviz: false
+map_size_x: 50.0
+map_size_y: 50.0
+map_size_z: 3.0
+map_offset_x: 0.0
+map_offset_y: 0.0
+map_offset_z: 0.0
+resolution: 0.1
+obstacles_inflation: 0.299
+virtual_ceil_height: 1.5
+max_vel: 0.5
+max_acc: 1.5
+planning_horizon: 6.0
+goal_height: 1.0
+flight_type: 1
+point_num: 1
+use_distinctive_trajs: true
+obj_num: 10

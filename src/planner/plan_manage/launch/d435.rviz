@@ -1,0 +1,45 @@
+Visualization Manager:
+  Global Options:
+    Fixed Frame: world
+  Displays:
+    - Class: rviz_default_plugins/Grid
+      Name: Grid
+      Enabled: true
+    - Class: rviz_default_plugins/Odometry
+      Name: Global Odometry
+      Enabled: true
+      Keep: 80
+      Topic:
+        Value: /odom_global_001
+    - Class: rviz_default_plugins/PointCloud2
+      Name: Local map
+      Enabled: true
+      Color Transformer: FlatColor
+      Color: 180; 180; 180
+      Size (m): 0.04
+      Topic:
+        Value: /local_map
+    - Class: rviz_default_plugins/PointCloud2
+      Name: Inflated Obstacles
+      Enabled: true
+      Color Transformer: FlatColor
+      Color: 255; 120; 30
+      Size (m): 0.08
+      Topic:
+        Value: /local_obstacles
+    - Class: rviz_default_plugins/Marker
+      Name: Planned Trajectory
+      Enabled: true
+      Topic:
+        Value: /planned_path
+    - Class: rviz_default_plugins/Image
+      Name: D435 Depth
+      Enabled: true
+      Topic:
+        Value: /camera/depth/image_rect_raw
+  Tools:
+    - Class: rviz_default_plugins/Interact
+    - Class: rviz_default_plugins/MoveCamera
+    - Class: rviz_default_plugins/SetGoal
+      Topic:
+        Value: /move_base_simple/goal

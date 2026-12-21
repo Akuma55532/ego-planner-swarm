@@ -1,5 +1,6 @@
 
 #include <ego_planner/ego_replan_fsm.h>
+#include <cmath>
 
 namespace ego_planner
 {
@@ -14,6 +15,7 @@ namespace ego_planner
     have_odom_ = false;
     have_recv_pre_agent_ = false;
 
+    node_->declare_parameter("fsm/goal_height", 1.0);
     node_->declare_parameter("fsm/flight_type", -1);
     node_->declare_parameter("fsm/thresh_replan_time", -1.0);
     node_->declare_parameter("fsm/thresh_no_replan_meter", -1.0);
@@ -234,15 +236,26 @@ namespace ego_planner
 
   void EGOReplanFSM::waypointCallback(const std::shared_ptr<const geometry_msgs::msg::PoseStamped> &msg)
   {
-    if (msg->pose.position.z < -0.1)
+    const auto &map = planner_manager_->grid_map_;
+    if (map->isD435() && (!have_odom_ || !map->depthMapReady() ||
+                          (exec_state_ != WAIT_TARGET && exec_state_ != EXEC_TRAJ)))
+    {
+      RCLCPP_WARN(node_->get_logger(), "Goal rejected: wait for synchronized D435 map and planner readiness");
+      return;
+    }
+    const auto &point = msg->pose.position;
+    double height = 1.0;
+    if (map->isLidar() || map->isD435())
+    {
+      height = point.z == 0.0 ? node_->get_parameter("fsm/goal_height").as_double() : point.z;
+      if (!std::isfinite(height) || height <= 0.0)
+        return;
+    }
+    else if (point.z < -0.1)  // Original simulation goal filter.
       return;
 
-    cout << "Triggered!" << endl;
-
     init_pt_ = odom_pos_;
-
-    Eigen::Vector3d end_wp(msg->pose.position.x, msg->pose.position.y, 1.0);
-
+    Eigen::Vector3d end_wp(point.x, point.y, height);
     planNextWaypoint(end_wp);
   }
 
@@ -638,11 +651,33 @@ namespace ego_planner
     }
   }
 
+  void EGOReplanFSM::adjustLidarStart()
+  {
+    const auto &map = planner_manager_->grid_map_;
+    if (!map->isLidar() || !map->getInflateOccupancy(start_pt_))
+      return;
+
+    for (int j = -2; j <= 2; ++j)
+      for (int i = 0; i < 12; ++i)
+      {
+        const double angle = M_PI * i / 6.0;
+        const Eigen::Vector3d candidate = start_pt_ +
+            0.2 * Eigen::Vector3d(std::cos(angle), std::sin(angle), j);
+        if (map->getInflateOccupancy(candidate) == 0)
+        {
+          start_pt_ = candidate;
+          return;
+        }
+      }
+  }
+
   bool EGOReplanFSM::planFromGlobalTraj(const int trial_times /*=1*/) // zx-todo
   {
     start_pt_ = odom_pos_;
     start_vel_ = odom_vel_;
     start_acc_.setZero();
+
+    adjustLidarStart();
 
     bool flag_random_poly_init;
     if (timesOfConsecutiveStateCalls().first == 1)
@@ -672,6 +707,8 @@ namespace ego_planner
     start_pt_ = info->position_traj_.evaluateDeBoorT(t_cur);
     start_vel_ = info->velocity_traj_.evaluateDeBoorT(t_cur);
     start_acc_ = info->acceleration_traj_.evaluateDeBoorT(t_cur);
+
+    adjustLidarStart();
 
     bool success = callReboundReplan(false, false);
 

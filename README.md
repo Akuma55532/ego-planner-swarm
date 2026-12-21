@@ -1,3 +1,7 @@
+# ROS 2 实机规划
+
+三种传感器模式共用规划器。请先阅读 [实机启动与参数说明](REAL_FLIGHT.md)，下文保留原有仿真说明。
+
 # Usage
 ## 1. Required Libraries 
 * vtk (A dependency library for PCL installation, need to check Qt during compilation)

@@ -1,0 +1,6 @@
+# Shared by only-lidar and lidar-d435.
+cloud_topic: /lio/cloud_world
+cloud_topic_body: cloud_body
+lidar_local_update_range_x: 5.5
+lidar_local_update_range_y: 5.5
+lidar_local_update_range_z: 4.5

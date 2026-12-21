@@ -1,0 +1,13 @@
+# Raw depth is shared by the mapper and detector when both are enabled.
+depth_topic: /camera/depth/image_rect_raw
+camera_info_topic: /camera/depth/camera_info
+depth_filter_mindist: 0.2
+depth_filter_maxdist: 5.0
+# The mapper updates these from CameraInfo.P before using depth.
+cx: 321.04638671875
+cy: 243.44969177246094
+fx: 387.229248046875
+fy: 387.229248046875
+d435_local_update_range_x: 5.5
+d435_local_update_range_y: 5.5
+d435_local_update_range_z: 4.5

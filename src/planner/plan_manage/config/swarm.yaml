@@ -1,0 +1,6 @@
+use_bridge: true
+next_drone_ip: 192.168.0.208
+local_ip: 192.168.0.207
+multicast_ip: 224.0.0.255
+udp_port: 8091
+odom_max_freq: 70.0

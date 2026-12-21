@@ -1,0 +1,7 @@
+# Camera mount in body FLU, meters and radians. Rz(yaw) Ry(pitch) Rx(roll).
+camera_x: 0.0
+camera_y: 0.0
+camera_z: 0.0
+camera_roll: 0.0
+camera_pitch: 0.0
+camera_yaw: 0.0

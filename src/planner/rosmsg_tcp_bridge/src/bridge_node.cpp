@@ -1,5 +1,6 @@
 #include <rclcpp/rclcpp.hpp>
 #include <boost/thread.hpp>
+#include <chrono>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -13,14 +14,15 @@
 #include <arpa/inet.h>
 #include <sys/socket.h>
 #include <netinet/in.h>
-#define PORT 8080
-#define UDP_PORT 8081
+bool real_multicast_ = false;
+int tcp_port_ = 8080;
+
 #define BUF_LEN 1048576    // 1MB
 #define BUF_LEN_SHORT 1024 // 1KB
 
 using namespace std;
 
-int send_sock_, server_fd_, recv_sock_, udp_server_fd_, udp_send_fd_;
+int send_sock_ = -1, server_fd_ = -1, recv_sock_ = -1, udp_server_fd_ = -1, udp_send_fd_ = -1;
 
 rclcpp::Subscription<traj_utils::msg::MultiBsplines>::SharedPtr swarm_trajs_sub_;
 rclcpp::Subscription<nav_msgs::msg::Odometry>::SharedPtr other_odoms_sub_;
@@ -32,11 +34,12 @@ rclcpp::Publisher<nav_msgs::msg::Odometry>::SharedPtr other_odoms_pub_;
 rclcpp::Publisher<std_msgs::msg::Empty>::SharedPtr emergency_stop_pub_;
 rclcpp::Publisher<traj_utils::msg::Bspline>::SharedPtr one_traj_pub_;
 
-string tcp_ip_, udp_ip_;
+string tcp_ip_, udp_ip_, my_ip_;
 int drone_id_;
+int udp_port_ = 8081;
 double odom_broadcast_freq_;
 char send_buf_[BUF_LEN], recv_buf_[BUF_LEN], udp_recv_buf_[BUF_LEN], udp_send_buf_[BUF_LEN];
-struct sockaddr_in addr_udp_send_;
+struct sockaddr_in local_addr, addr_udp_send_;
 traj_utils::msg::MultiBsplines::SharedPtr bsplines_msg_;
 nav_msgs::msg::Odometry::SharedPtr odom_msg_;
 std_msgs::msg::Empty::SharedPtr stop_msg_;
@@ -96,11 +99,36 @@ int init_broadcast(const char *ip, const int port)
     exit(EXIT_FAILURE);
   }
 
+  if (real_multicast_)
+  {
+    local_addr.sin_family = AF_INET;
+    local_addr.sin_port = 0;
+    local_addr.sin_addr.s_addr = inet_addr(my_ip_.c_str());
+    if(bind(fd, (struct sockaddr*)&local_addr, sizeof(local_addr))<0){
+      RCLCPP_ERROR(rclcpp::get_logger("init_broadcast"), "[bridge_node]Socket sender bind error!");
+      exit(EXIT_FAILURE);
+    }
+  }
+
   int so_broadcast = 1;
   if (setsockopt(fd, SOL_SOCKET, SO_BROADCAST, &so_broadcast, sizeof(so_broadcast)) < 0)
   {
     cout << "Error in setting Broadcast option";
     exit(EXIT_FAILURE);
+  }
+
+  if (real_multicast_)
+  {
+    // Select the same interface for sending and joining the multicast group.
+    struct in_addr multicast_interface;
+    multicast_interface.s_addr = inet_addr(my_ip_.c_str());
+    if (setsockopt(fd, IPPROTO_IP, IP_MULTICAST_IF,
+                   &multicast_interface, sizeof(multicast_interface)) < 0)
+    {
+      perror("multicast interface failed");
+      close(fd);
+      return -1;
+    }
   }
 
   addr_udp_send_.sin_family = AF_INET;
@@ -137,7 +165,7 @@ int wait_connection_from_previous_drone(const int port, int &server_fd, int &new
   }
   address.sin_family = AF_INET;
   address.sin_addr.s_addr = INADDR_ANY;
-  address.sin_port = htons(PORT);
+  address.sin_port = htons(port);
 
   // Forcefully attaching socket to the port
   if (bind(server_fd, (struct sockaddr *)&address,
@@ -193,6 +221,17 @@ int udp_bind_to_port(const int port, int &server_fd)
   {
     perror("bind failed");
     exit(EXIT_FAILURE);
+  }
+
+  if (real_multicast_)
+  {
+    struct ip_mreq mreq;
+    mreq.imr_multiaddr.s_addr = inet_addr(udp_ip_.c_str());
+    mreq.imr_interface.s_addr = inet_addr(my_ip_.c_str());
+    if(setsockopt(server_fd, IPPROTO_IP, IP_ADD_MEMBERSHIP, (char*)&mreq, sizeof(mreq))<0){
+      perror("join failed");
+      exit(EXIT_FAILURE);
+    }
   }
 
   return server_fd;
@@ -281,7 +320,7 @@ int serializeOdom(const std::shared_ptr<const nav_msgs::msg::Odometry> &msg)
               msg->child_frame_id.length() * sizeof(char) +
               sizeof(size_t) +
               msg->header.frame_id.length() * sizeof(char) +
-              sizeof(uint32_t) +
+              (real_multicast_ ? sizeof(uint32_t) : 0) +
               sizeof(double) +
               7 * sizeof(double) +
               36 * sizeof(double) +
@@ -310,8 +349,13 @@ int serializeOdom(const std::shared_ptr<const nav_msgs::msg::Odometry> &msg)
   ptr += sizeof(size_t);
   memcpy((void *)ptr, (void *)msg->header.frame_id.c_str(), len * sizeof(char));
   ptr += len * sizeof(char);
-  // *((uint32_t *)ptr) = msg->header.seq; // ROS2 delete seq!!!
-  // ptr += sizeof(uint32_t);
+  if (real_multicast_)
+  {
+    // Keep the ROS1 wire header.seq slot although ROS2 Header has no seq.
+    *((uint32_t *)ptr) = 0;
+    ptr += sizeof(uint32_t);
+  }
+
   *((double *)ptr) = msg->header.stamp.sec + msg->header.stamp.nanosec / 1e9;
   ptr += sizeof(double);
 
@@ -504,8 +548,12 @@ int deserializeOdom(std::shared_ptr<nav_msgs::msg::Odometry> &msg)
   ptr += sizeof(size_t);
   msg->header.frame_id.assign((const char *)ptr, len);
   ptr += len * sizeof(char);
-  // msg->header.seq = *((uint32_t *)ptr); // ROS2 delete seq!!!
-  // ptr += sizeof(uint32_t);
+  if (real_multicast_)
+  {
+    // Discard the ROS1 header.seq field, preserving the wire offsets.
+    ptr += sizeof(uint32_t);
+  }
+
   // msg->header.stamp.fromSec(*((double *)ptr));
   double time_in_seconds = *((double *)ptr);
   msg->header.stamp.sec = static_cast<int32_t>(time_in_seconds);
@@ -618,8 +666,11 @@ int deserializeMultiBsplines(std::shared_ptr<traj_utils::msg::MultiBsplines> &ms
 
 void multitraj_sub_tcp_cb(const std::shared_ptr<const traj_utils::msg::MultiBsplines> &msg)
 {
+  // The final drone receives the chain but has no next TCP peer.
+  if (send_sock_ < 0) return;
   int len = serializeMultiBsplines(msg);
-  if (send(send_sock_, send_buf_, len, 0) <= 0)
+  if (len <= 0) return;
+  if (send(send_sock_, send_buf_, len, MSG_NOSIGNAL) <= 0)
   {
     RCLCPP_ERROR(rclcpp::get_logger("multitraj_sub_tcp_cb"), "TCP SEND ERROR!!!");
   }
@@ -629,9 +680,10 @@ void multitraj_sub_tcp_cb(const std::shared_ptr<const traj_utils::msg::MultiBspl
 void odom_sub_udp_cb(const std::shared_ptr<const nav_msgs::msg::Odometry> &msg)
 {
 
-  static rclcpp::Time t_last;
-  rclcpp::Time t_now = rclcpp::Clock().now();
-  if ((t_now - t_last).seconds() * odom_broadcast_freq_ < 1.0)
+  static auto t_last = std::chrono::steady_clock::time_point::min();
+  const auto t_now = std::chrono::steady_clock::now();
+  if (t_last != std::chrono::steady_clock::time_point::min() &&
+      std::chrono::duration<double>(t_now - t_last).count() * odom_broadcast_freq_ < 1.0)
   {
     return;
   }
@@ -679,7 +731,7 @@ void server_fun()
   int valread;
 
   // Connect
-  if (wait_connection_from_previous_drone(PORT, server_fd_, recv_sock_) < 0)
+  if (wait_connection_from_previous_drone(tcp_port_, server_fd_, recv_sock_) < 0)
   {
     RCLCPP_ERROR(rclcpp::get_logger("server_fun"), "Socket receiver creation error!");
     exit(EXIT_FAILURE);
@@ -713,10 +765,10 @@ void udp_recv_fun()
 {
   int valread;
   struct sockaddr_in addr_client;
-  socklen_t addr_len;
+  socklen_t addr_len = sizeof(addr_client);
 
   // Connect
-  if (udp_bind_to_port(UDP_PORT, udp_server_fd_) < 0)
+  if (udp_bind_to_port(udp_port_, udp_server_fd_) < 0)
   {
     RCLCPP_ERROR(rclcpp::get_logger("bridge_node"), "Socket receiver creation error!");
     exit(EXIT_FAILURE);
@@ -792,14 +844,26 @@ int main(int argc, char *argv[])
   auto node = rclcpp::Node::make_shared("rosmsg_tcp_bridge");
 
   // 读取参数
+  real_multicast_ = node->declare_parameter("real_multicast", false);
+  tcp_port_ = real_multicast_ ? 8090 : 8080;
   node->declare_parameter("next_drone_ip", string("127.0.0.1"));
   node->declare_parameter("broadcast_ip", string("127.0.0.255"));
+  node->declare_parameter("multicast_ip", string("224.0.0.88"));
+  node->declare_parameter("local_ip", string("192.168.0.100"));
   node->declare_parameter("drone_id", -1);
+  node->declare_parameter("udp_port", real_multicast_ ? 8091 : 8081);
   node->declare_parameter("odom_max_freq", 1000.0);
 
   node->get_parameter("next_drone_ip", tcp_ip_);
-  node->get_parameter("broadcast_ip", udp_ip_);
+  node->get_parameter(real_multicast_ ? "multicast_ip" : "broadcast_ip", udp_ip_);
+  node->get_parameter("local_ip", my_ip_);
   node->get_parameter("drone_id", drone_id_);
+  node->get_parameter("udp_port", udp_port_);
+  if (udp_port_ < 1 || udp_port_ > 65535)
+  {
+    RCLCPP_ERROR(node->get_logger(), "udp_port must be between 1 and 65535");
+    return EXIT_FAILURE;
+  }
   node->get_parameter("odom_max_freq", odom_broadcast_freq_);
 
 
@@ -846,11 +910,14 @@ int main(int argc, char *argv[])
   udp_recv_thd.detach();
   rclcpp::sleep_for(std::chrono::milliseconds(100));
 
-  // TCP connect
-  send_sock_ = connect_to_next_drone(tcp_ip_.c_str(), PORT);
+  // An empty next_drone_ip explicitly marks the final drone.
+  if (!tcp_ip_.empty())
+    send_sock_ = connect_to_next_drone(tcp_ip_.c_str(), tcp_port_);
+  else
+    RCLCPP_INFO(node->get_logger(), "Final drone: outgoing TCP connection disabled");
 
   // UDP connect
-  udp_send_fd_ = init_broadcast(udp_ip_.c_str(), UDP_PORT);
+  udp_send_fd_ = init_broadcast(udp_ip_.c_str(), udp_port_);
 
   cout << "[rosmsg_tcp_bridge] start running" << endl;
 
