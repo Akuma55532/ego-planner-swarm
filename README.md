@@ -10,12 +10,12 @@
 ## 2. Prerequisites
 It might be due to some incorrect settings in my publish/subscribe configurations. Using ROS2's default FastDDS causes significant lag during program execution. The reason hasn't been identified yet. Please follow the steps below to change the DDS to cyclonedds.
 
-### 2.1 Install cyclonedds
+### 2.1 Install cyclonedds （Removed）
 ```
 sudo apt install ros-humble-rmw-cyclonedds-cpp
 ```
 
-### 2.2 Change default DDS
+### 2.2 Change default DDS （Removed）
 ```
 echo "export RMW_IMPLEMENTATION=rmw_cyclonedds_cpp" >> ~/.bashrc
 source ~/.bashrc
