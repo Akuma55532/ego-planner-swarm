@@ -29,7 +29,9 @@ ros2 launch ego_planner single_run_in_real.launch.py sensor_mode:=lidar-d435 use
 - `use_drone_detect:=auto` 随模式选择。两种带相机的模式可用 `use_drone_detect:=false` 关闭检测。纯雷达模式显式要求开启检测会报错。
 - `use_rviz:=true` 开启可视化，默认关闭。用 `ros2 launch ego_planner single_run_in_real.launch.py --show-args` 查看可覆盖参数。
 - 三种模式使用同一路外部里程计，默认 `/odom_global_001`，规划坐标系为 `world`，控制输出为 `/planning/pos_cmd`。首次联调时断开执行端或保持飞控未解锁。
-- 手动目标话题为 `/move_base_simple/goal`。实机模式下，正高度目标始终保留原值。仅当目标 Z 为 0 时，规划器才使用 `goal_height`（默认 1.0 m）。设为 `0.0` 时允许零高度目标，包括 RViz 发送的 Z 为 0 的二维目标。这里的零高度指世界坐标系 Z=0，不代表自动降落。最终高度为负数或非有限值时拒绝目标。D435 建图模式还会等待里程计、同步地图与规划器就绪。
+- 手动目标话题为 `/move_base_simple/goal`。目标 Z 为 0 或低于地图最低有效高度时，使用 `goal_height`（默认 1.0 m）。其余有限高度保留原值，包括地图内的负高度。输入 Z 或替换值为非有限数时拒绝目标，替换值低于最低有效高度时也拒绝目标。D435 建图模式还会等待里程计、同步地图与规划器就绪。
+- 雷达建图的下边界为 `ground_height`（默认 -0.01 m），D435 建图的下边界为 `ground_height + map_offset_z`。地图判定在下边界内侧预留 0.0001 m。地图上边界等于下边界加 `map_size_z`。
+- 若要保留 Z = -1 m 的目标，可在 `map_offset_z=0` 时使用 `ground_height: -2.0` 和 `map_size_z: 5.0`，地图覆盖 -2 至 3 m。此时 RViz 二维目标仍使用 `goal_height`。将其设为 0.0 可保留世界坐标系 Z=0 的目标，不代表自动降落。
 
 ## 参数与数据源
 

@@ -107,7 +107,7 @@ def launch_nodes(context):
             'grid_map/local_update_range_z': number(map_prefix + 'local_update_range_z'),
             'grid_map/obstacles_inflation': number('obstacles_inflation'),
             'grid_map/local_map_margin': 10,
-            'grid_map/ground_height': -0.01,
+            'grid_map/ground_height': number('ground_height'),
             'grid_map/use_depth_filter': True,
             'grid_map/depth_filter_tolerance': 0.15,
             'grid_map/depth_filter_maxdist': number('depth_filter_maxdist') if depth_map else 5.0,

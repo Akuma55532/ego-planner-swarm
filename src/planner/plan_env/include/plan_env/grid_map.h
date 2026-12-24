@@ -191,6 +191,7 @@ public:
   bool hasDepthObservation();
   bool isD435() const { return d435_; }
   bool isLidar() const { return lidar_; }
+  double minValidZ() const { return mp_.map_min_boundary_(2) + 1e-4; }
   bool depthMapReady() const { return map_ready_ && !md_.flag_depth_odom_timeout_; }
   bool odomValid();
   void getRegion(Eigen::Vector3d &ori, Eigen::Vector3d &size);
@@ -388,7 +389,7 @@ inline int GridMap::getOccupancy(Eigen::Vector3i id)
 inline bool GridMap::isInMap(const Eigen::Vector3d &pos)
 {
   if (pos(0) < mp_.map_min_boundary_(0) + 1e-4 || pos(1) < mp_.map_min_boundary_(1) + 1e-4 ||
-      pos(2) < mp_.map_min_boundary_(2) + 1e-4)
+      pos(2) < minValidZ())
   {
     // cout << "less than min range!" << endl;
     return false;

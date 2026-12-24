@@ -247,9 +247,19 @@ namespace ego_planner
     double height = 1.0;
     if (map->isLidar() || map->isD435())
     {
-      height = point.z == 0.0 ? node_->get_parameter("fsm/goal_height").as_double() : point.z;
-      if (!std::isfinite(height) || height < 0.0)
+      if (!std::isfinite(point.z))
         return;
+
+      const double min_z = map->minValidZ();
+      height = (point.z == 0.0 || point.z < min_z)
+                   ? node_->get_parameter("fsm/goal_height").as_double()
+                   : point.z;
+      if (!std::isfinite(height) || height < min_z)
+      {
+        RCLCPP_WARN(node_->get_logger(), "Goal rejected: height %.4f must be finite and at least %.4f m",
+                    height, min_z);
+        return;
+      }
     }
     else if (point.z < -0.1)  // Original simulation goal filter.
       return;

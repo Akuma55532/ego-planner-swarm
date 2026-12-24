@@ -6,6 +6,8 @@ use_rviz: false
 map_size_x: 50.0
 map_size_y: 50.0
 map_size_z: 3.0
+# 地图下边界（米）。D435 建图时还会加上 map_offset_z。
+ground_height: -0.01
 map_offset_x: 0.0
 map_offset_y: 0.0
 map_offset_z: 0.0
@@ -15,6 +17,7 @@ virtual_ceil_height: 1.5
 max_vel: 0.5
 max_acc: 1.5
 planning_horizon: 6.0
+# 手动目标 Z 为 0 或低于地图有效范围时使用的高度（米）。
 goal_height: 1.0
 flight_type: 1
 point_num: 1
