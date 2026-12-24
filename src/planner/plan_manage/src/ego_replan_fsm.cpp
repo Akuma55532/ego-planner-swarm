@@ -248,7 +248,7 @@ namespace ego_planner
     if (map->isLidar() || map->isD435())
     {
       height = point.z == 0.0 ? node_->get_parameter("fsm/goal_height").as_double() : point.z;
-      if (!std::isfinite(height) || height <= 0.0)
+      if (!std::isfinite(height) || height < 0.0)
         return;
     }
     else if (point.z < -0.1)  // Original simulation goal filter.
